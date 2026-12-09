@@ -8,6 +8,9 @@ import {
   PencilSquareIcon,
   XMarkIcon,
   MegaphoneIcon,
+  TrashIcon,
+  UserPlusIcon,
+  PlusCircleIcon,
 } from '@heroicons/react/24/solid'
 import { appUrl, formatTanggal, getSession, normalizePhone, waLink, type Resident } from '../lib/piket'
 
@@ -64,9 +67,38 @@ export default function PiketSampah() {
 
   const membersOf = (g: Group) =>
     [
-      { name: g.member1_name, phone: g.member1_phone },
-      { name: g.member2_name, phone: g.member2_phone },
+      { slot: 1 as const, name: g.member1_name, phone: g.member1_phone },
+      { slot: 2 as const, name: g.member2_name, phone: g.member2_phone },
     ].filter((m) => m.name)
+
+  // --- Admin: tambah / hapus kelompok ---
+  const handleAddGroup = async () => {
+    if (!confirm('Tambah kelompok piket sampah baru?')) return
+    const { data, error } = await supabase.rpc('piket_sampah_tambah_kelompok')
+    if (error) return alert('Gagal menambah kelompok: ' + error.message)
+    alert(`✅ Kelompok ${data} ditambahkan. Tekan ikon pensil pada kelompok untuk mengisi anggotanya.`)
+    fetchData()
+  }
+
+  const handleDeleteGroup = async (g: Group) => {
+    const warn = g.is_current ? '\n\nKelompok ini sedang giliran, giliran akan pindah ke kelompok berikutnya.' : ''
+    if (!confirm(`Hapus ${g.name} beserta anggotanya?${warn}`)) return
+    const { error } = await supabase.rpc('piket_sampah_hapus_kelompok', { p_group: g.id })
+    if (error) return alert('Gagal menghapus kelompok: ' + error.message)
+    fetchData()
+  }
+
+  // --- Admin: hapus satu anggota dari kelompok ---
+  const handleRemoveMember = async (g: Group, slot: 1 | 2, name: string | null) => {
+    if (!confirm(`Hapus ${name || 'anggota ini'} dari ${g.name}?`)) return
+    const patch =
+      slot === 1
+        ? { member1_name: null, member1_phone: null }
+        : { member2_name: null, member2_phone: null }
+    const { error } = await supabase.from('piket_sampah_groups').update(patch).eq('id', g.id)
+    if (error) return alert('Gagal menghapus: ' + error.message)
+    fetchData()
+  }
 
   const reminderText = (g: Group, name: string) =>
     `Halo ${name} 👋,\n\nSekarang giliran *${g.name}* untuk piket buang sampah dan statusnya masih *belum buang sampah*.\n\nSetelah selesai, jangan lupa centang "Sudah buang sampah" di:\n👉 ${appUrl}/piket/sampah\n\nTerima kasih 🙏\n\n\nViktorius (KOST A6)`
@@ -134,6 +166,13 @@ export default function PiketSampah() {
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-xs">
         Data kelompok belum ada. Pastikan SQL schema sudah dijalankan.
+        {isAdmin && (
+          <div className="mt-3">
+            <button onClick={handleAddGroup} className="bg-blue-600 text-white px-4 py-2 rounded-lg font-bold text-sm">
+              Tambah Kelompok
+            </button>
+          </div>
+        )}
       </div>
     )
   }
@@ -151,6 +190,17 @@ export default function PiketSampah() {
               <b>belum buang sampah</b>. Setelah dicentang, giliran pindah ke kelompok berikutnya.
             </p>
           </div>
+        </div>
+      )}
+
+      {isAdmin && (
+        <div className="mb-4 flex justify-end">
+          <button
+            onClick={handleAddGroup}
+            className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs md:text-sm font-bold px-3 py-2 rounded-lg shadow-sm transition active:scale-95"
+          >
+            <PlusCircleIcon className="w-4 h-4 md:w-5 md:h-5" /> Tambah Kelompok
+          </button>
         </div>
       )}
 
@@ -198,8 +248,8 @@ export default function PiketSampah() {
               {/* 2 anggota */}
               <div className="mt-1 w-full space-y-1 min-h-[2.75rem]">
                 {members.length === 0 && <p className="text-sm text-slate-400 italic">Belum diisi</p>}
-                {members.map((m, i) => (
-                  <div key={i} className="flex items-center justify-center gap-1.5">
+                {members.map((m) => (
+                  <div key={m.slot} className="flex items-center justify-center gap-1.5">
                     <p className="text-sm text-slate-700 font-semibold truncate">{m.name}</p>
                     {isAdmin && m.phone && (
                       <a
@@ -212,8 +262,25 @@ export default function PiketSampah() {
                         <ChatBubbleLeftRightIcon className="w-3 h-3 md:w-4 md:h-4" />
                       </a>
                     )}
+                    {isAdmin && (
+                      <button
+                        onClick={() => handleRemoveMember(g, m.slot, m.name)}
+                        title="Hapus anggota"
+                        className="bg-red-50 text-red-500 p-1 rounded-full hover:bg-red-100 transition shrink-0"
+                      >
+                        <TrashIcon className="w-3 h-3 md:w-4 md:h-4" />
+                      </button>
+                    )}
                   </div>
                 ))}
+                {isAdmin && members.length < 2 && (
+                  <button
+                    onClick={() => openEdit(g)}
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-800"
+                  >
+                    <UserPlusIcon className="w-3.5 h-3.5" /> Tambah anggota
+                  </button>
+                )}
               </div>
 
               {/* Status */}
@@ -247,6 +314,7 @@ export default function PiketSampah() {
                 </label>
 
                 {isAdmin && (
+                  <div className="flex items-center justify-center gap-2">
                   <button
                     onClick={() => openEdit(g)}
                     title="Isi / edit anggota"
@@ -254,6 +322,14 @@ export default function PiketSampah() {
                   >
                     <PencilSquareIcon className="w-4 h-4 md:w-5 md:h-5" />
                   </button>
+                  <button
+                    onClick={() => handleDeleteGroup(g)}
+                    title="Hapus kelompok"
+                    className="p-1.5 md:p-2 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 transition border border-red-200 shadow-sm"
+                  >
+                    <TrashIcon className="w-4 h-4 md:w-5 md:h-5" />
+                  </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -280,7 +356,18 @@ export default function PiketSampah() {
                 { label: 'Anggota 2', v: m2, set: setM2 },
               ].map(({ label, v, set }) => (
                 <div key={label} className="space-y-2 border border-slate-200 rounded-xl p-3 bg-slate-50/50">
-                  <p className="text-xs font-extrabold text-slate-700 uppercase">{label}</p>
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-extrabold text-slate-700 uppercase">{label}</p>
+                    {(v.name || v.phone) && (
+                      <button
+                        type="button"
+                        onClick={() => set(emptyMember)}
+                        className="text-[11px] font-bold text-red-500 hover:text-red-700 flex items-center gap-1"
+                      >
+                        <TrashIcon className="w-3 h-3" /> Hapus anggota
+                      </button>
+                    )}
+                  </div>
                   <select
                     value={residents.some((r) => r.phone === normalizePhone(v.phone)) ? normalizePhone(v.phone) : ''}
                     onChange={(e) => pickResident(e.target.value, set)}

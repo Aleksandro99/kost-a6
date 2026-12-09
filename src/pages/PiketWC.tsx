@@ -10,6 +10,8 @@ import {
   PencilSquareIcon,
   XMarkIcon,
   UserGroupIcon,
+  TrashIcon,
+  UserPlusIcon,
 } from '@heroicons/react/24/solid'
 import {
   FINE_AFTER_DAYS,
@@ -55,6 +57,13 @@ export default function PiketWC() {
   const [ePhone, setEPhone] = useState('')
   const [eDate, setEDate] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // Modal tambah anggota (admin)
+  const [addGroup, setAddGroup] = useState<number | null>(null)
+  const [aName, setAName] = useState('')
+  const [aPhone, setAPhone] = useState('')
+  const [aDate, setADate] = useState('')
+  const [adding, setAdding] = useState(false)
 
   const fetchData = useCallback(async (first = false) => {
     const { data, error } = await supabase.rpc('get_piket_wc')
@@ -125,10 +134,63 @@ export default function PiketWC() {
     fetchData()
   }
 
+  // --- Admin: tambah anggota ke kelompok ---
+  // Tanggal usulan = jadwal terakhir di kelompok + 14 hari (atau Sabtu terdekat bila kelompok kosong)
+  const suggestDate = (gNo: number) => {
+    const list = members.filter((m) => m.group_no === gNo)
+    if (list.length > 0) {
+      const last = [...list].map((m) => m.next_date).sort().pop() as string
+      return addDays(last, 14)
+    }
+    let d = todayWIB()
+    while (!isSaturday(d)) d = addDays(d, 1)
+    return d
+  }
+
+  const openAdd = (gNo: number) => {
+    setAddGroup(gNo)
+    setAName('')
+    setAPhone('')
+    setADate(suggestDate(gNo))
+  }
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (addGroup === null) return
+    if (!aName.trim() || !aDate) return alert('Nama & tanggal wajib diisi.')
+    if (!isSaturday(aDate) && !confirm('Tanggal ini bukan hari Sabtu. Tetap simpan?')) return
+    const p = normalizePhone(aPhone)
+    if (p && members.some((m) => normalizePhone(m.phone) === p)) {
+      if (!confirm('Nomor ini sudah terdaftar sebagai anggota piket WC. Tetap tambahkan?')) return
+    }
+    const position = Math.max(0, ...members.filter((m) => m.group_no === addGroup).map((m) => m.position)) + 1
+    setAdding(true)
+    const { error } = await supabase
+      .from('piket_wc_members')
+      .insert({ group_no: addGroup, position, name: aName.trim(), phone: p || null, next_date: aDate })
+    setAdding(false)
+    if (error) return alert('Gagal menambah anggota: ' + error.message)
+    setAddGroup(null)
+    fetchData()
+  }
+
+  // --- Admin: hapus anggota dari kelompok ---
+  const handleRemove = async (m: Member) => {
+    if (
+      !confirm(
+        `Hapus ${m.name} dari WC Kelompok ${m.group_no}?\nRiwayat piketnya ikut terhapus, dan jarak giliran anggota lain menyesuaikan jumlah anggota.`
+      )
+    )
+      return
+    const { error } = await supabase.from('piket_wc_members').delete().eq('id', m.id)
+    if (error) return alert('Gagal menghapus: ' + error.message)
+    fetchData()
+  }
+
   if (loading) {
     return <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-xs">Memuat data...</div>
   }
-  if (members.length === 0) {
+  if (members.length === 0 && !isAdmin) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-xs">
         Data piket WC belum ada. Pastikan SQL schema sudah dijalankan.
@@ -150,8 +212,8 @@ export default function PiketWC() {
       <div className="space-y-3">
         {GROUPS.map((gNo) => {
           const list = members.filter((m) => m.group_no === gNo)
-          if (list.length === 0) return null
-          const isOpen = open.includes(gNo)
+          if (list.length === 0 && !isAdmin) return null
+          const isOpen = open.includes(gNo) || list.length === 0
           const next = [...list].sort((a, b) => a.next_date.localeCompare(b.next_date))[0]
           const hasLate = list.some((m) => daysBetween(m.next_date, today) >= FINE_AFTER_DAYS)
 
@@ -175,12 +237,27 @@ export default function PiketWC() {
                   <p className="text-xs text-slate-500 truncate">
                     {[...list].sort((a, b) => a.position - b.position).map((m) => m.name).join(' · ')}
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Giliran berikutnya: <b className="text-slate-600">{next.name}</b> — {formatTanggal(next.next_date, false)}
-                  </p>
+                  {next ? (
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Giliran berikutnya: <b className="text-slate-600">{next.name}</b> — {formatTanggal(next.next_date, false)}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-400 mt-0.5 italic">Belum ada anggota</p>
+                  )}
                 </div>
                 <ChevronDownIcon className={`w-5 h-5 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
               </button>
+
+              {isOpen && isAdmin && (
+                <div className="border-t border-slate-100 bg-slate-50/60 px-3 md:px-4 pt-3 flex justify-end">
+                  <button
+                    onClick={() => openAdd(gNo)}
+                    className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg shadow-sm transition active:scale-95"
+                  >
+                    <UserPlusIcon className="w-4 h-4" /> Tambah Anggota
+                  </button>
+                </div>
+              )}
 
               {isOpen && (
                 <div className="border-t border-slate-100 bg-slate-50/60 p-3 md:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
@@ -278,6 +355,15 @@ export default function PiketWC() {
                                 <PencilSquareIcon className="w-4 h-4" />
                               </button>
                             )}
+                            {isAdmin && (
+                              <button
+                                onClick={() => handleRemove(m)}
+                                title="Hapus anggota"
+                                className="p-1.5 bg-red-50 text-red-500 rounded-lg hover:bg-red-100 transition border border-red-200 shadow-sm"
+                              >
+                                <TrashIcon className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       )
@@ -288,6 +374,62 @@ export default function PiketWC() {
           )
         })}
       </div>
+
+      {/* MODAL TAMBAH ANGGOTA (ADMIN) */}
+      {isAdmin && addGroup !== null && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60] backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="bg-blue-50 p-4 border-b border-blue-100 flex justify-between items-center">
+              <h3 className="text-lg font-bold text-blue-800 flex items-center gap-2">
+                <UserPlusIcon className="w-5 h-5" /> Tambah Anggota — WC Kelompok {addGroup}
+              </h3>
+              <button onClick={() => setAddGroup(null)} className="text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-blue-100 transition">
+                <XMarkIcon className="w-6 h-6" />
+              </button>
+            </div>
+            <form onSubmit={handleAdd} className="p-6 space-y-4">
+              <div>
+                <label className="text-xs font-bold text-slate-600">Pilih dari User Terdaftar (opsional)</label>
+                <select
+                  value={residents.some((r) => r.phone === normalizePhone(aPhone)) ? normalizePhone(aPhone) : ''}
+                  onChange={(e) => {
+                    const r = residents.find((x) => x.phone === e.target.value)
+                    if (r) {
+                      setAName(r.name)
+                      setAPhone(r.phone)
+                    }
+                  }}
+                  className="w-full p-2 border rounded-lg outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                >
+                  <option value="">-- pilih penghuni --</option>
+                  {residents.map((r) => (
+                    <option key={r.phone} value={r.phone}>{r.name} ({r.phone})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">Nama</label>
+                <input value={aName} onChange={(e) => setAName(e.target.value)} className="w-full p-2 border rounded-lg outline-none focus:ring-2 focus:ring-blue-500" required />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">No HP / WA (tujuan pengingat otomatis)</label>
+                <input value={aPhone} onChange={(e) => setAPhone(e.target.value)} className="w-full p-2 border rounded-lg outline-none focus:ring-2 focus:ring-blue-500 font-mono" />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">Tanggal Piket Pertama (Sabtu)</label>
+                <input type="date" value={aDate} onChange={(e) => setADate(e.target.value)} className="w-full p-2 border rounded-lg outline-none focus:ring-2 focus:ring-blue-500" required />
+                <p className="text-[11px] text-slate-400 mt-1">Usulan: 2 minggu setelah jadwal anggota terakhir di kelompok ini.</p>
+              </div>
+              <div className="flex gap-3 pt-4 border-t border-slate-100">
+                <button type="button" onClick={() => setAddGroup(null)} className="px-4 py-2 bg-slate-100 rounded-lg font-bold text-slate-600">Batal</button>
+                <button type="submit" disabled={adding} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg font-bold shadow-lg transition disabled:opacity-60">
+                  {adding ? 'Menyimpan...' : 'Tambah Anggota'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* MODAL EDIT (ADMIN) */}
       {isAdmin && edit && (

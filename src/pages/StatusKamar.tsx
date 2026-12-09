@@ -15,6 +15,7 @@ import {
   DocumentDuplicateIcon,
   HomeIcon,
   ArrowUpTrayIcon,
+  PlusCircleIcon,
 } from '@heroicons/react/24/solid'
 import { useNavigate } from 'react-router-dom'
 import { appUrl } from '../lib/piket'
@@ -42,6 +43,13 @@ interface MonthlyPayment {
   is_paid: boolean
   proof_path: string | null
 }
+
+// Urutkan nomor kamar secara alami (A2 sebelum A10)
+const sortRooms = (list: Room[]) =>
+  [...list].sort((a, b) => a.room_number.localeCompare(b.room_number, undefined, { numeric: true }))
+
+// Format nomor kamar: 1 huruf + 1-2 angka, contoh A7 atau B5
+const ROOM_FORMAT = /^[A-Z][0-9]{1,2}$/
 
 const DEFAULT_ROOMS = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'B1', 'B2', 'B3', 'B4']
 
@@ -94,6 +102,12 @@ export default function StatusKamar() {
   const [editPhone, setEditPhone] = useState('')
   const [editPrice, setEditPrice] = useState('')
 
+  // Form tambah kamar (admin)
+  const [showAddModal, setShowAddModal] = useState(false)
+  const [addRoomNo, setAddRoomNo] = useState('')
+  const [addPrice, setAddPrice] = useState('')
+  const [addingRoom, setAddingRoom] = useState(false)
+
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
 
@@ -137,7 +151,7 @@ export default function StatusKamar() {
       .eq('month_year', currentMonth)
 
     setRooms(
-      roomsData.map((room: Room) => {
+      sortRooms(roomsData).map((room: Room) => {
         const payment = paymentsData?.find((item: MonthlyPayment) => item.room_id === room.id)
         const mine = isAdmin ? false : !!room.is_mine
         return {
@@ -173,6 +187,38 @@ export default function StatusKamar() {
       .from('rooms')
       .insert(DEFAULT_ROOMS.map((n) => ({ room_number: n, is_occupied: false, price: 0 })))
     if (error) alert('Gagal membuat kamar: ' + error.message)
+    fetchData()
+  }
+
+  // --- ADMIN: tambah kamar baru ---
+  // Usulan nomor berikutnya: huruf yang sama dengan kamar terakhir, angka + 1 (mis. B4 -> B5)
+  const suggestNextRoom = () => {
+    if (rooms.length === 0) return 'A1'
+    const last = rooms[rooms.length - 1].room_number
+    const m = last.match(/^([A-Z])([0-9]+)$/)
+    if (!m) return ''
+    return `${m[1]}${parseInt(m[2]) + 1}`
+  }
+
+  const openAddRoom = () => {
+    setAddRoomNo(suggestNextRoom())
+    setAddPrice('')
+    setShowAddModal(true)
+  }
+
+  const handleAddRoom = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const no = addRoomNo.trim().toUpperCase()
+    if (!ROOM_FORMAT.test(no)) return alert('Format nomor kamar: 1 huruf diikuti angka, contoh A7 atau B5.')
+    if (rooms.some((r) => r.room_number === no)) return alert(`Kamar ${no} sudah ada.`)
+    setAddingRoom(true)
+    const { error } = await supabase
+      .from('rooms')
+      .insert({ room_number: no, is_occupied: false, price: parseInt(addPrice) || 0 })
+    setAddingRoom(false)
+    if (error) return alert('Gagal menambah kamar: ' + error.message)
+    setShowAddModal(false)
+    alert(`✅ Kamar ${no} berhasil ditambahkan. Tekan ikon pensil pada kamar untuk mengisi penghuninya.`)
     fetchData()
   }
 
@@ -395,6 +441,8 @@ export default function StatusKamar() {
   const getWALink = (phone?: string | null) => (phone ? `https://wa.me/${normalizePhone(phone)}` : '#')
 
   const hasMyRoom = rooms.some(isMyRoom)
+  // Penghuni hanya melihat kamarnya sendiri; admin melihat semua kamar
+  const visibleRooms = isAdmin ? rooms : rooms.filter(isMyRoom)
 
   return (
     <div className="max-w-7xl mx-auto mt-6 px-2 md:px-4 pb-20">
@@ -429,6 +477,14 @@ export default function StatusKamar() {
           </div>
           {isAdmin && (
             <button
+              onClick={openAddRoom}
+              className="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition whitespace-nowrap shadow-sm"
+            >
+              <PlusCircleIcon className="w-5 h-5" /> <span className="hidden sm:inline">Tambah Kamar</span>
+            </button>
+          )}
+          {isAdmin && (
+            <button
               onClick={() => navigate('/manage-users')}
               className="bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition whitespace-nowrap shadow-sm"
             >
@@ -441,9 +497,9 @@ export default function StatusKamar() {
       {/* DAFTAR KAMAR (KARTU) */}
       {loading ? (
         <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-xs">Memuat data...</div>
-      ) : rooms.length === 0 ? (
+      ) : visibleRooms.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-xs">
-          Belum ada data kamar.
+          {isAdmin ? 'Belum ada data kamar.' : 'Kamu belum terdaftar di kamar mana pun. Hubungi Admin.'}
           {isAdmin && (
             <div className="mt-3">
               <button onClick={handleSeedRooms} className="bg-blue-600 text-white px-4 py-2 rounded-lg font-bold text-sm">
@@ -453,8 +509,14 @@ export default function StatusKamar() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-5">
-          {rooms.map((room) => {
+        <div
+          className={
+            isAdmin
+              ? 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-5'
+              : 'grid grid-cols-1 max-w-xs mx-auto gap-3 md:gap-5'
+          }
+        >
+          {visibleRooms.map((room) => {
             const mine = isMyRoom(room)
             const canSeeProof = isAdmin || mine
             const canSeePrice = isAdmin || mine // harga hanya admin & penghuni kamar tsb
@@ -703,6 +765,50 @@ export default function StatusKamar() {
                 Tutup
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TAMBAH KAMAR (ADMIN) */}
+      {isAdmin && showAddModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="bg-green-50 p-4 border-b border-green-100 flex justify-between items-center">
+              <h3 className="text-lg font-bold text-green-800 flex items-center gap-2">
+                <PlusCircleIcon className="w-5 h-5" /> Tambah Kamar Baru
+              </h3>
+              <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-full hover:bg-green-100 transition">
+                <XMarkIcon className="w-6 h-6" />
+              </button>
+            </div>
+            <form onSubmit={handleAddRoom} className="p-6 space-y-4">
+              <div>
+                <label className="text-xs font-bold text-slate-600">Nomor Kamar</label>
+                <input
+                  type="text"
+                  value={addRoomNo}
+                  onChange={(e) => setAddRoomNo(e.target.value.toUpperCase())}
+                  maxLength={3}
+                  placeholder="Contoh: A7 atau B5"
+                  className="w-full p-2 border rounded-lg outline-none focus:ring-2 focus:ring-green-500 font-mono uppercase"
+                  required
+                />
+                <p className="text-[11px] text-slate-400 mt-1">Format seperti kamar lama: 1 huruf + angka (A1, B4, dst).</p>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">Jumlah Pembayaran / Bulan (Rp) — opsional</label>
+                <input type="number" value={addPrice} onChange={(e) => setAddPrice(e.target.value)} placeholder="0" className="w-full p-2 border rounded-lg outline-none focus:ring-2 focus:ring-green-500" />
+              </div>
+              <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2">
+                Kamar baru berstatus <b>Kosong</b>. Penghuni diisi lewat ikon pensil pada kartu kamar.
+              </p>
+              <div className="flex gap-3 pt-4 border-t border-slate-100">
+                <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 bg-slate-100 rounded-lg font-bold text-slate-600">Batal</button>
+                <button type="submit" disabled={addingRoom} className="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-bold shadow-lg transition disabled:opacity-60">
+                  {addingRoom ? 'Menyimpan...' : 'Tambah Kamar'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -117,6 +117,7 @@ export default function Peraturan() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [newRule, setNewRule] = useState('')
   const [adding, setAdding] = useState(false)
+  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     const session = localStorage.getItem('kost_session')
@@ -156,6 +157,12 @@ export default function Peraturan() {
         .insert({ order_id: nextOrder, description: newRule })
 
       if (!error) {
+          // Kirim notifikasi ke dashboard penyewa (gagal pun tidak membatalkan aturan yang sudah tersimpan)
+          const { error: notifError } = await supabase
+            .from('kost_notifications')
+            .insert({ type: 'aturan', title: 'Penambahan aturan tata tertib', detail: newRule })
+          if (notifError) console.warn('Notifikasi aturan gagal disimpan (jalankan SQL migrasi notifikasi):', notifError)
+          else setNotice('Aturan tersimpan dan notifikasi sudah tampil di dashboard penyewa.')
           setNewRule('')
           fetchRules()
       } else {
@@ -188,6 +195,12 @@ export default function Peraturan() {
               <h3 className="text-sm font-bold text-slate-700 mb-2 flex items-center gap-2">
                   <PlusCircleIcon className="w-5 h-5 text-blue-600"/> Tambah Peraturan Baru
               </h3>
+              {notice && (
+                  <div className="mb-3 bg-amber-50 border border-amber-300 text-amber-800 text-xs md:text-sm font-bold rounded-lg p-3 flex items-center justify-between gap-2">
+                      <span>🔔 Penambahan aturan tata tertib — {notice}</span>
+                      <button type="button" onClick={() => setNotice('')} className="text-amber-500 hover:text-amber-800">✕</button>
+                  </div>
+              )}
               <form onSubmit={handleAddRule} className="flex gap-2">
                   <input type="text" value={newRule} onChange={e => setNewRule(e.target.value)} placeholder="Tulis peraturan baru disini..." className="flex-1 p-3 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" required />
                   <button type="submit" disabled={adding} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-bold text-sm transition">
