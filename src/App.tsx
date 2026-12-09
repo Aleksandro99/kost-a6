@@ -15,6 +15,7 @@ import AdminInput from './pages/AdminInput'
 import LaporanBulanan from './pages/LaporanBulanan'
 import StatusKamar from './pages/StatusKamar'
 import Piket from './pages/Piket'
+import NotifAturan from './components/NotifAturan'
 
 // PERBAIKAN 1: Tambahkan 's' di akhir (ManageUsers) sesuaikan dengan nama file asli
 import ManageUsers from './pages/ManageUsers' 
@@ -115,6 +116,12 @@ function App() {
 
         {/* === ROUTING === */}
         <main className="p-4 md:p-8 print:p-0">
+          {/* Notifikasi penambahan aturan tata tertib (dashboard penyewa) */}
+          {user.role !== 'admin' && (
+            <div className="max-w-7xl mx-auto">
+              <NotifAturan />
+            </div>
+          )}
           <Routes>
             {/* Beranda: admin -> Laporan, penghuni -> Status Kamar */}
             <Route path="/" element={<Navigate to={user.role === 'admin' ? '/laporan' : '/status-kamar'} replace />} />
